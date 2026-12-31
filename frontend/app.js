@@ -1024,258 +1024,520 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 
-/* ========= Seasonal effects (Christmas + Snow + 💩 + 🥞) =========
-   Christmas theme: ON 1 Dec – 1 Jan (inclusive), hidden otherwise.
-   Snow: visible Dec–Feb; default ON in Dec, OFF in Jan–Feb (remember choice in localStorage per winter).
-   💩: if sewage is actively discharging at Wargrave, use poo emoji instead of dots.
-   🥞: Pancake Day override (example uses 2026-02-17).
+
+/* ========= Seasonal effects (Christmas + Snow + 💩 + 🥞 + 🥓) =========
+   Christmas theme: ON 1 Dec - 1 Jan (inclusive).
+   Snow: shown Dec-Feb; ON by default in December and on New Year's Day.
+   1 January: about 30% bacon, 70% snow, for Ian Bacon's birthday.
+   Pancake Day 2026: pancakes; sewage active: poo (except on special days).
+   The snow button never displays an emoji.
 ================================================================== */
 (function seasonalEffects() {
   const TZ = "Europe/London";
   const root = document.documentElement;
 
+  // Change to 0.50 if you want half bacon / half snow.
+  const BACON_PROPORTION = 0.30;
+
   // --- UK date helpers ---
+
   function ukParts(dUtc = new Date()) {
     const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: TZ, year: "numeric", month: "numeric", day: "numeric"
-    }).formatToParts(dUtc).reduce((acc, p) => (p.type !== "literal" ? (acc[p.type] = p.value, acc) : acc), {});
-    return { y: +parts.year, m: +parts.month, d: +parts.day };
+      timeZone: TZ,
+      year: "numeric",
+      month: "numeric",
+      day: "numeric"
+    }).formatToParts(dUtc);
+
+    const values = {};
+
+    for (const p of parts) {
+      if (p.type !== "literal") {
+        values[p.type] = Number(p.value);
+      }
+    }
+
+    return {
+      y: values.year,
+      m: values.month,
+      d: values.day
+    };
   }
 
-  // Windows
-  function inChristmasWindow() { const { m, d } = ukParts(); return (m === 12 && d >= 1) || (m === 1 && d === 1); }
-  function inSnowSeason()     { const { m } = ukParts();     return m === 12 || m === 1 || m === 2; }
-  function inJanFeb()         { const { m } = ukParts();     return m === 1 || m === 2; }
+  const dateKey = () => {
+    const { y, m, d } = ukParts();
+    return `${y}-${m}-${d}`;
+  };
 
-  // Example Pancake Day (Shrove Tuesday) — here we lock to 2026-02-17.
-  // In future we can compute movable feasts, or maintain a small per-year table.
+  function inChristmasWindow() {
+    const { m, d } = ukParts();
+    return m === 12 || (m === 1 && d === 1);
+  }
 
-  //THIS ONE NO LONGER USED!
-  function isPancakeDayOLDONE(dUtc = new Date()) {
-    const uk = new Date(dUtc.toLocaleString("en-GB", { timeZone: TZ }));
-    const y = uk.getFullYear(), m = uk.getMonth()+1, d = uk.getDate();
+  function inSnowSeason() {
+    const { m } = ukParts();
+    return m === 12 || m === 1 || m === 2;
+  }
+
+  function inJanFeb() {
+    const { m } = ukParts();
+    return m === 1 || m === 2;
+  }
+
+  function isNewYearsDay() {
+    const { m, d } = ukParts();
+    return m === 1 && d === 1;
+  }
+
+  function isPancakeDayUK() {
+    const { y, m, d } = ukParts();
     return y === 2026 && m === 2 && d === 17;
   }
 
-  function isPancakeDayUK(dUtc = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/London",
-    year: "numeric", month: "numeric", day: "numeric"
-  }).formatToParts(dUtc).reduce((o, p) => (p.type !== "literal" ? (o[p.type] = +p.value, o) : o), {});
-  return (parts.year === 2026 && parts.month === 2 && parts.day === 17);
-}
+  // --- Animation modes ---
 
+  let previewMode = null;
+  let pooMode = false;
 
-  // Core chooser: decide which emoji to render today.
-  // Priority: Pancakes > (pooMode OR sewageActive) > none (dots)
-  function getEmojiForDate(opts = {}) {
-    const { overrideEmoji, sewageActive, pooMode } = opts;
-    if (overrideEmoji) return overrideEmoji;              // manual test via window._flakeEmoji
-    if (isPancakeDayUK()) return "🥞";
-    if (pooMode || sewageActive) return "💩";
-    return null; // null => draw white dots
+  try {
+    pooMode = sessionStorage.getItem("pooMode") === "1";
+  } catch {}
+
+  function savePoo(value) {
+    pooMode = Boolean(value);
+
+    try {
+      sessionStorage.setItem(
+        "pooMode",
+        pooMode ? "1" : "0"
+      );
+    } catch {}
   }
 
-  // Elements
+  function getFlakeMode() {
+    // Optional manual preview takes priority.
+    if (previewMode) return previewMode;
+
+    // Preserve the original emoji testing helper.
+    if (window._flakeEmoji) return "override";
+
+    // Special dates override sewage status.
+    if (isPancakeDayUK()) return "pancake";
+    if (isNewYearsDay()) return "bacon-mix";
+
+    if (pooMode || window._sewageActive) return "poo";
+
+    return "snow";
+  }
+
+  // Each individual flake receives its own symbol.
+  // null means a normal white snow dot.
+  function pickFlakeToken(mode) {
+    switch (mode) {
+      case "override":
+        return window._flakeEmoji;
+
+      case "pancake":
+        return "🥞";
+
+      case "poo":
+        return "💩";
+
+      case "bacon":
+        return "🥓";
+
+      case "bacon-mix":
+        return Math.random() < BACON_PROPORTION
+          ? "🥓"
+          : null;
+
+      default:
+        return null;
+    }
+  }
+
+  // --- Elements ---
+
   let btn = document.getElementById("snow-toggle");
   let cnv = document.getElementById("snow-canvas");
+
   if (!btn) {
     btn = document.createElement("button");
     btn.id = "snow-toggle";
     btn.className = "btn btn-small xmas-toggle";
     btn.title = "Toggle snow";
     btn.textContent = "Snow";
+
     document.body.appendChild(btn);
   }
+
   if (!cnv) {
     cnv = document.createElement("canvas");
     cnv.id = "snow-canvas";
     cnv.setAttribute("aria-hidden", "true");
+
     document.body.appendChild(cnv);
   }
 
-  // State
+  // --- Animation state ---
+
   let rafId = null;
   let resizeHandler = null;
   let flakes = [];
   let DPR = 1;
-  let pooMode = false; // session easter egg
 
-  try { pooMode = sessionStorage.getItem("pooMode") === "1"; } catch {}
+  function buildFlakes(w, h, mode) {
+    const count =
+      Math.floor(
+        (window.innerWidth * window.innerHeight) / 18000
+      ) + 60;
 
-  function savePoo(v) {
-    pooMode = !!v;
-    try { sessionStorage.setItem("pooMode", pooMode ? "1" : "0"); } catch {}
-  }
-
-  // Draw engine: creates flakes and animates them.
-  function buildFlakes(w, h) {
-    const N = Math.floor((window.innerWidth * window.innerHeight) / 18000) + 60;
-    const arr = [];
-    for (let i = 0; i < N; i++) {
-      arr.push({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        r: 0.7 + Math.random() * 2.2,
-        s: 0.4 + Math.random() * 0.9,
-        a: Math.random() * Math.PI * 2,
-        drift: 0.3 + Math.random() * 0.7,
-        o: 0.5 + Math.random() * 0.5
-      });
-    }
-    return arr;
+    return Array.from({ length: count }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 0.7 + Math.random() * 2.2,
+      s: 0.4 + Math.random() * 0.9,
+      a: Math.random() * Math.PI * 2,
+      drift: 0.3 + Math.random() * 0.7,
+      o: 0.5 + Math.random() * 0.5,
+      token: pickFlakeToken(mode)
+    }));
   }
 
   function startSnow(canvas) {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (
+      window.matchMedia(
+        "(prefers-reduced-motion: reduce)"
+      ).matches
+    ) {
+      return;
+    }
 
     const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const mode = getFlakeMode();
+
     DPR = Math.min(window.devicePixelRatio || 1, 2);
 
     function resize() {
-      canvas.width  = Math.floor(window.innerWidth  * DPR);
-      canvas.height = Math.floor(window.innerHeight * DPR);
-      flakes = buildFlakes(canvas.width, canvas.height);
+      canvas.width =
+        Math.floor(window.innerWidth * DPR);
+
+      canvas.height =
+        Math.floor(window.innerHeight * DPR);
+
+      flakes = buildFlakes(
+        canvas.width,
+        canvas.height,
+        mode
+      );
     }
+
     resize();
-    resizeHandler = () => resize();
+
+    resizeHandler = resize;
     window.addEventListener("resize", resizeHandler);
 
-    // Decide which symbol to use right now
-    const emoji = getEmojiForDate({
-  overrideEmoji: window._flakeEmoji || null,
-  sewageActive : !!window._sewageActive,
-  pooMode
-});
+    console.info("[snow] choice", {
+      mode,
+      baconShare:
+        mode === "bacon-mix" ? BACON_PROPORTION : 0,
+      sewageActive: !!window._sewageActive,
+      ukNow: new Date().toLocaleString("en-GB", {
+        timeZone: TZ
+      })
+    });
 
-// DEBUG: log exactly why we chose what we chose
-console.info('[snow] choice', {
-  emoji,
-  pooMode,
-  sewageActive: !!window._sewageActive,
-  overrideEmoji: window._flakeEmoji ?? null,
-  ukNow: new Date().toLocaleString('en-GB', { timeZone: TZ })
-});
-
+    // --- Main animation loop ---
 
     function tick() {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
 
-      if (emoji) {
-        ctx.globalCompositeOperation = "source-over";
-        ctx.textBaseline = "middle";
-        for (const f of flakes) {
-          f.y += f.s * DPR;
-          f.x += Math.cos(f.a += 0.01) * f.drift * DPR;
-          if (f.y > canvas.height + 12) { f.y = -12; f.x = Math.random() * canvas.width; }
-          if (f.x < -12) f.x = canvas.width + 12; else if (f.x > canvas.width + 12) f.x = -12;
+      ctx.globalCompositeOperation = "source-over";
+      ctx.textBaseline = "middle";
 
-          const px = Math.max(10, Math.min(22, f.r * 8)) * DPR; // emoji-ish size
-          ctx.font = `${px}px system-ui, Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji`;
-          ctx.globalAlpha = Math.min(1, 0.6 + f.o * 0.4);
-          ctx.fillText(emoji, f.x, f.y);
+      for (const f of flakes) {
+        // Falling motion
+        f.y += f.s * DPR;
+
+        // Gentle horizontal movement
+        f.x += Math.cos(f.a += 0.01)
+          * f.drift * DPR;
+
+        const margin = 24 * DPR;
+
+        // Wrap around edges
+        if (f.y > canvas.height + margin) {
+          f.y = -margin;
+          f.x = Math.random() * canvas.width;
         }
-      } else {
-        ctx.globalCompositeOperation = "lighter";
-        ctx.fillStyle = "#fff";
-        for (const f of flakes) {
-          f.y += f.s * DPR;
-          f.x += Math.cos(f.a += 0.01) * f.drift * DPR;
-          if (f.y > canvas.height + 5) { f.y = -10; f.x = Math.random() * canvas.width; }
-          if (f.x < -5) f.x = canvas.width + 5; else if (f.x > canvas.width + 5) f.x = -5;
+
+        if (f.x < -margin) {
+          f.x = canvas.width + margin;
+        } else if (f.x > canvas.width + margin) {
+          f.x = -margin;
+        }
+
+        if (f.token) {
+          // Draw emoji
+          ctx.globalAlpha = Math.min(
+            1,
+            0.6 + f.o * 0.4
+          );
+
+          const px =
+            Math.max(10, Math.min(22, f.r * 8)) * DPR;
+
+          ctx.font =
+            `${px}px system-ui, ` +
+            `Apple Color Emoji, ` +
+            `Segoe UI Emoji, ` +
+            `Noto Color Emoji`;
+
+          ctx.fillText(f.token, f.x, f.y);
+
+        } else {
+          // Draw ordinary snow
           ctx.globalAlpha = f.o;
-          ctx.beginPath(); ctx.arc(f.x, f.y, f.r * DPR, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#fff";
+
+          ctx.beginPath();
+          ctx.arc(
+            f.x,
+            f.y,
+            f.r * DPR,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
         }
       }
+
+      ctx.globalAlpha = 1;
+
       rafId = requestAnimationFrame(tick);
     }
+
     tick();
   }
 
   function stopSnow(canvas) {
-    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-    if (resizeHandler) { window.removeEventListener("resize", resizeHandler); resizeHandler = null; }
-    const ctx = canvas.getContext("2d");
-    ctx && ctx.clearRect(0, 0, canvas.width, canvas.height);
-  }
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
 
-  function enableChristmasTheme(on) {
-    if (on) {
-      root.classList.add("christmas");
-      try { ensureSantaHat && ensureSantaHat(); } catch {}
-    } else {
-      root.classList.remove("christmas");
+    if (resizeHandler) {
+      window.removeEventListener(
+        "resize",
+        resizeHandler
+      );
+      resizeHandler = null;
+    }
+
+    const ctx = canvas.getContext("2d");
+
+    if (ctx) {
+      ctx.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
     }
   }
 
-  function setSnow(on) {
-    btn.dataset.on = on ? "1" : "";
-    const labelIcon = (pooMode || window._sewageActive) && on ? "" : ""; // This used to have a 💩 when on
-    btn.textContent = on ? ("Snow: on" + labelIcon) : "Snow: off";
-    if (on) startSnow(cnv); else stopSnow(cnv);
+  // --- Christmas theme ---
+
+  function enableChristmasTheme(on) {
+    root.classList.toggle(
+      "christmas",
+      Boolean(on)
+    );
+
+    if (on) {
+      ensureSantaHat();
+    }
   }
 
-  // localStorage key (remember Jan–Feb only)
+  // --- Snow controls ---
+
+  function setSnow(on) {
+    // Stop any existing animation before starting.
+    stopSnow(cnv);
+
+    btn.dataset.on = on ? "1" : "";
+
+    // Deliberately never show emojis on the button.
+    btn.textContent = on
+      ? "Snow: on"
+      : "Snow: off";
+
+    if (on) {
+      startSnow(cnv);
+    }
+  }
+
   function snowPrefKey() {
     const { y } = ukParts();
     return `snowPref-${y}`;
   }
 
-  // Initial season setup
-  const xmas = inChristmasWindow();
-  const snowWindow = inSnowSeason();
-  const janFeb = inJanFeb();
-
-  btn.hidden = !snowWindow;
-  enableChristmasTheme(xmas);
-
-  let snowOn;
-  if (xmas) {
-    snowOn = true;                         // default ON in December (and New Year’s Day)
-  } else if (janFeb) {
-    let stored = null;
-    try { stored = localStorage.getItem(snowPrefKey()); } catch {}
-    snowOn = stored ? stored === 'on' : false;  // default OFF in Jan–Feb, remember choice
-  } else {
-    snowOn = false;                        // outside winter, hide/keep off
-  }
-  setSnow(snowOn);
-
-  // Toggle + remember
-  const CLICK_WINDOW_MS = 7000;
-  const clicks = [];
-  btn.addEventListener("click", () => {
-    const next = !(btn.dataset.on === "1");
-    setSnow(next);
-
-    if (janFeb) {
-      try { localStorage.setItem(snowPrefKey(), next ? 'on' : 'off'); } catch {}
-    } else {
-      try { localStorage.removeItem(snowPrefKey()); } catch {}
+  function initialSnowSetting() {
+    // December and New Year's Day: on by default.
+    if (inChristmasWindow()) {
+      return true;
     }
 
-    // Easter egg: triple click within 7s toggles 💩 mode (session)
-    const now = Date.now();
-    clicks.push(now);
-    while (clicks.length && now - clicks[0] > CLICK_WINDOW_MS) clicks.shift();
+    // January/February: remember user's preference.
+    if (inJanFeb()) {
+      let stored = null;
+
+      try {
+        stored = localStorage.getItem(
+          snowPrefKey()
+        );
+      } catch {}
+
+      return stored === "on";
+    }
+
+    return false;
+  }
+
+  // --- Initial setup ---
+
+  btn.hidden = !inSnowSeason();
+
+  enableChristmasTheme(inChristmasWindow());
+
+  setSnow(initialSnowSetting());
+
+  // --- Snow button ---
+
+  const CLICK_WINDOW_MS = 7000;
+  const clicks = [];
+
+  btn.addEventListener("click", () => {
+    const next = btn.dataset.on !== "1";
+
+    setSnow(next);
+
+    if (inJanFeb() && !inChristmasWindow()) {
+      try {
+        localStorage.setItem(
+          snowPrefKey(),
+          next ? "on" : "off"
+        );
+      } catch {}
+    } else {
+      try {
+        localStorage.removeItem(snowPrefKey());
+      } catch {}
+    }
+
+    // Triple-click easter egg: toggle poo mode.
+    const clickTime = Date.now();
+
+    clicks.push(clickTime);
+
+    while (
+      clicks.length &&
+      clickTime - clicks[0] > CLICK_WINDOW_MS
+    ) {
+      clicks.shift();
+    }
+
     if (clicks.length >= 3) {
       savePoo(!pooMode);
       clicks.length = 0;
-      if (btn.dataset.on === "1") { stopSnow(cnv); setSnow(true); }
-      else btn.textContent = pooMode ? "Snow: off 💩" : "Snow: off";
+
+      if (btn.dataset.on === "1") {
+        setSnow(true);
+      }
     }
   });
 
-  // React to sewage status changes -> restart animation to switch emoji immediately
-  window.addEventListener('edm-change', () => {
-    if (btn.dataset.on === "1") { stopSnow(cnv); setSnow(true); }
-    else setSnow(false);
+  // --- React to sewage status changes ---
+
+  window.addEventListener("edm-change", () => {
+    if (btn.dataset.on === "1") {
+      setSnow(true);
+    }
   });
 
-  // Optional debug helpers (safe to leave)
+  // --- Automatic day rollover ---
+
+  // Check each minute whether the UK calendar date
+  // has changed. This allows bacon to appear after
+  // midnight on New Year's Day and disappear on 2 Jan.
+
+  let lastDate = dateKey();
+
+  window.setInterval(() => {
+    const currentDate = dateKey();
+
+    if (currentDate === lastDate) return;
+
+    lastDate = currentDate;
+
+    btn.hidden = !inSnowSeason();
+
+    enableChristmasTheme(
+      inChristmasWindow()
+    );
+
+    setSnow(initialSnowSetting());
+
+  }, 60 * 1000);
+
+  // --- Debug and preview helpers ---
+
   Object.assign(window, {
-    _forceEmoji(e) { window._flakeEmoji = e; if (btn.dataset.on === "1") { stopSnow(cnv); setSnow(true); } },
-    _ukNow() { return new Date().toLocaleString("en-GB", { timeZone: TZ }); }
-  });
-})();
 
+    // Force a single emoji everywhere.
+    // Example: _forceEmoji("🥓")
+    _forceEmoji(emoji) {
+      window._flakeEmoji = emoji;
+      previewMode = null;
+
+      if (btn.dataset.on === "1") {
+        setSnow(true);
+      }
+    },
+
+    // Preview bacon + snow without changing date.
+    _previewBacon() {
+      previewMode = "bacon-mix";
+      setSnow(true);
+    },
+
+    // Restore automatic date-based effects.
+    _resetSnowPreview() {
+      previewMode = null;
+      window._flakeEmoji = null;
+
+      setSnow(initialSnowSetting());
+    },
+
+    _ukNow() {
+      return new Date().toLocaleString(
+        "en-GB",
+        { timeZone: TZ }
+      );
+    },
+
+    _restartSnow() {
+      if (btn.dataset.on === "1") {
+        setSnow(true);
+      }
+    }
+  });
+
+})();
